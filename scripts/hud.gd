@@ -11,7 +11,11 @@ var _mission_label: Label
 var _message_label: Label
 var _controls_label: Label
 var _crosshair: Control
+var _hitmarker: Label
+var _damage_flash: ColorRect
 var _message_timer := 0.0
+var _hitmarker_timer := 0.0
+var _damage_timer := 0.0
 
 
 func _ready() -> void:
@@ -36,14 +40,64 @@ func _ready() -> void:
 	_controls_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_controls_label.text = "WASD move  •  Mouse look  •  LMB fire  •  Shift sprint  •  Space jump  •  E interact  •  1 vitality  •  2 weapon"
 	_build_crosshair(root)
+	_build_feedback(root)
 	set_status("Connecting...")
 
 
 func _process(delta: float) -> void:
-	if _message_timer > 0.0:
+	if _message_timer >  0.0:
 		_message_timer -= delta
-		if _message_timer <= 0.0 and _message_label != null:
+		if _message_timer <=  0.0 and _message_label != null:
 			_message_label.text = ""
+	if _hitmarker_timer > 0.0:
+		_hitmarker_timer -= delta
+		if _hitmarker_timer <=  0.0 and _hitmarker != null:
+			_hitmarker.visible = false
+	if _damage_timer >  0.0:
+		_damage_timer -= delta
+		if _damage_flash != null:
+			if _damage_timer <=  0.0:
+				_damage_flash.visible = false
+			else:
+				var flash_color := _damage_flash.color
+				flash_color.a = 0.28 * (_damage_timer / 0.28)
+				_damage_flash.color = flash_color
+
+
+func show_hitmarker(kill: bool) -> void:
+	if _hitmarker == null:
+		return
+	_hitmarker.text = "KILL" if kill else "HIT"
+	_hitmarker.add_theme_color_override("font_color", Color(1.0, 0.75, 0.25) if kill else Color.WHITE)
+	_hitmarker.visible = true
+	_hitmarker_timer = 0.22 if kill else 0.14
+
+
+func show_damage(amount: int) -> void:
+	if _damage_flash == null:
+		return
+	_damage_flash.visible = true
+	_damage_flash.color = Color(0.8, 0.05, 0.05, clampf(0.12 + amount * 0.015, 0.12, 0.35))
+	_damage_timer = 0.28
+
+
+func _build_feedback(root: Control) -> void:
+	_damage_flash = ColorRect.new()
+	_damage_flash.name = "DamageFlash"
+	_damage_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_damage_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_damage_flash.visible = false
+	root.add_child(_damage_flash)
+	root.move_child(_damage_flash, 0)
+	_hitmarker = _label(root, "", Vector2.ZERO, Vector2(120, 40), 24, Color.WHITE)
+	_hitmarker.name = "Hitmarker"
+	_hitmarker.set_anchors_preset(Control.PRESET_CENTER)
+	_hitmarker.offset_left = -60
+	_hitmarker.offset_right = 60
+	_hitmarker.offset_top = -20
+	_hitmarker.offset_bottom = 20
+	_hitmarker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hitmarker.visible = false
 
 
 func set_status(text: String) -> void:
@@ -87,7 +141,12 @@ func update_from_player(player: PlayerActor) -> void:
 				str(definition.get("title", "Untitled")), progress,
 				str(definition.get("description", "")), int(definition.get("reward", 0)),
 			]
-		elif int(player.progression_snapshot.get("completed_missions", 0)) >= 3:
+			if str(definition.get("type", "")) == "location":
+				var objective: Variant = definition.get("position", null)
+				if objective is Vector3:
+					var distance: float = player.global_position.distance_to(objective)
+					_mission_label.text += "\nDistance: %d m" % int(round(distance))
+		elif int(player.progression_snapshot.get("completed_missions", 0)) >=  3:
 			_mission_label.text = "All prototype missions complete. Thank you, human."
 		else:
 			_mission_label.text = "No active mission.\nUse a mission terminal [E] to accept one."

@@ -13,6 +13,11 @@ const GRAVITY := 25.0
 const MOUSE_SENSITIVITY := 0.0022
 const FIRE_INTERVAL := 0.16
 const INPUT_INTERVAL := 1.0 / 30.0
+const RECOIL_PITCH := 0.012
+const RECOIL_YAW := 0.002
+const RECOIL_RECOVERY := 8.0
+const BASE_FOV := 75.0
+const SPRINT_FOV := 82.0
 
 var server_controlled := false
 var is_local := false
@@ -43,6 +48,9 @@ var _fire_cooldown := 0.0
 var _local_fire_cooldown := 0.0
 var _input_send_timer := 0.0
 var _muzzle_flash_timer := 0.0
+var _recoil_pitch := 0.0
+var _recoil_yaw := 0.0
+var _weapon_kick := 0.0
 
 var _camera: Camera3D
 var _avatar: Node3D
@@ -76,6 +84,19 @@ func set_local_control(value: bool) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func _apply_view_rotation() -> void:
+	rotation.y = yaw + _recoil_yaw
+	if _camera != null:
+		_camera.rotation.x = clampf(pitch + _recoil_pitch, -1.45, 1.45)
+
+
+func _update_camera_fov(delta: float, sprinting: bool) -> void:
+	if _camera == null:
+		return
+	var target_fov := SPRINT_FOV if sprinting else BASE_FOV
+	_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
+
+
 func _input(event: InputEvent) -> void:
 	if not is_local or server_controlled:
 		return
@@ -83,9 +104,7 @@ func _input(event: InputEvent) -> void:
 		var motion := event as InputEventMouseMotion
 		yaw -= motion.relative.x * MOUSE_SENSITIVITY
 		pitch = clampf(pitch - motion.relative.y * MOUSE_SENSITIVITY, -1.45, 1.45)
-		rotation.y = yaw
-		if _camera != null:
-			_camera.rotation.x = pitch
+		_apply_view_rotation()
 	elif event is InputEventMouseButton:
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.button_index == MOUSE_BUTTON_LEFT and mouse_button.pressed \
@@ -181,11 +200,14 @@ func snapshot() -> Dictionary:
 func take_damage(amount: int) -> void:
 	if not server_controlled or dead or amount <= 0:
 		return
+	var previous_health := health
 	health = maxi(0, health - amount)
 	if health <= 0:
 		dead = true
 		respawn_timer = 3.0
 		velocity = Vector3.ZERO
+	if game != null and health < previous_health:
+		game.player_damaged(self, previous_health - health)
 
 
 func update_respawn(delta: float) -> void:
@@ -205,21 +227,31 @@ func respawn_at(position: Vector3) -> void:
 	velocity = Vector3.ZERO
 	yaw = 0.0
 	pitch = 0.0
+	_recoil_pitch = 0.0
+	_recoil_yaw = 0.0
+	_weapon_kick = 0.0
 	rotation.y = 0.0
+	if _view_model != null:
+		_view_model.position = Vector3(0.32, -0.28, -0.65)
 	if _camera != null:
 		_camera.rotation.x = 0.0
+		_camera.fov = BASE_FOV
 
 
 func _local_physics(delta: float) -> void:
-	rotation.y = yaw
-	if _camera != null:
-		_camera.rotation.x = pitch
+	_recoil_pitch = move_toward(_recoil_pitch, 0.0, RECOIL_RECOVERY * delta)
+	_recoil_yaw = move_toward(_recoil_yaw, 0.0, RECOIL_RECOVERY * delta)
+	_weapon_kick = move_toward(_weapon_kick, 0.0, 0.8 * delta)
+	_apply_view_rotation()
+	if _view_model != null:
+		_view_model.position = Vector3(0.32, -0.28, -0.65 + _weapon_kick)
 	if network_dead:
 		velocity = Vector3.ZERO
 		move_and_slide()
 		return
 	var input := _local_input_vector()
 	var sprint: bool = Input.is_physical_key_pressed(KEY_SHIFT)
+	_update_camera_fov(delta, sprint and input.length_squared() > 0.0)
 	var jump: bool = jump_queued
 	jump_queued = false
 	_move(delta, input, sprint, jump)
@@ -230,6 +262,12 @@ func _local_physics(delta: float) -> void:
 			_muzzle_flash_timer = 0.05
 			if _muzzle_flash != null:
 				_muzzle_flash.visible = true
+		_recoil_pitch = minf(_recoil_pitch + RECOIL_PITCH, 0.08)
+		_recoil_yaw += randf_range(-RECOIL_YAW, RECOIL_YAW)
+		_weapon_kick = minf(_weapon_kick + 0.055, 0.12)
+		_apply_view_rotation()
+		if _view_model != null:
+			_view_model.position = Vector3(0.32, -0.28, -0.65 + _weapon_kick)
 	_input_send_timer -= delta
 	if _input_send_timer <= 0.0:
 		_input_send_timer = INPUT_INTERVAL
@@ -237,8 +275,8 @@ func _local_physics(delta: float) -> void:
 			"move": input,
 			"sprint": sprint,
 			"fire": Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,
-			"yaw": yaw,
-			"pitch": pitch,
+			"yaw": yaw + _recoil_yaw,
+			"pitch": clampf(pitch + _recoil_pitch, -1.45, 1.45),
 		}
 		game.send_player_input(self, state)
 
@@ -277,14 +315,18 @@ func _move(delta: float, input: Vector2, sprint: bool, jump: bool) -> void:
 		desired = desired.normalized() * (SPRINT_SPEED if sprint else WALK_SPEED)
 	else:
 		desired = Vector3.ZERO
+	var vertical_speed := velocity.dot(gravity_direction)
+	var planar_velocity := velocity - gravity_direction * vertical_speed
+	var acceleration := 55.0 if is_on_floor() else 20.0
+	planar_velocity = planar_velocity.move_toward(desired, acceleration * delta)
 	if is_on_floor():
 		if jump:
-			velocity = desired - gravity_direction * JUMP_SPEED
+			velocity = planar_velocity - gravity_direction * JUMP_SPEED
 		else:
-			velocity = desired + gravity_direction * 1.0
+			velocity = planar_velocity + gravity_direction * 1.0
 	else:
-		var vertical: float = velocity.dot(gravity_direction) + GRAVITY * delta
-		velocity = desired + gravity_direction * vertical
+		vertical_speed += GRAVITY * delta
+		velocity = planar_velocity + gravity_direction * vertical_speed
 	move_and_slide()
 
 

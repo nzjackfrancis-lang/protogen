@@ -384,6 +384,24 @@ func notify_player(message: String) -> void:
 		_hud.show_message(message)
 
 
+@rpc("authority", "reliable")
+func show_hitmarker(kill: bool) -> void:
+	if not server_mode and _hud != null:
+		_hud.show_hitmarker(kill)
+
+
+@rpc("authority", "reliable")
+func show_damage(amount: int) -> void:
+	if not server_mode and _hud != null:
+		_hud.show_damage(amount)
+
+
+@rpc("authority", "unreliable")
+func show_enemy_death(position: Vector3) -> void:
+	if not server_mode:
+		_spawn_death_sparks(position)
+
+
 func server_interact(player: PlayerActor, interaction_position: Vector3) -> void:
 	if not server_mode or player == null or player.dead:
 		return
@@ -430,8 +448,17 @@ func server_player_fire(player: PlayerActor) -> void:
 	if collider is EnemyActor:
 		var progression: RefCounted = _progressions.get(player.peer_id, null)
 		var damage: int = progression.weapon_damage() if progression != null else 25
-		if (collider as EnemyActor).take_damage(damage, player.peer_id):
-			_on_enemy_killed(collider as EnemyActor, player.peer_id)
+		var enemy := collider as EnemyActor
+		var killed: bool = enemy.take_damage(damage, player.peer_id)
+		rpc_id(player.peer_id, "show_hitmarker", killed)
+		if killed:
+			_on_enemy_killed(enemy, player.peer_id)
+
+
+func player_damaged(player: PlayerActor, amount: int) -> void:
+	if not server_mode or player == null or amount <= 0:
+		return
+	rpc_id(player.peer_id, "show_damage", amount)
 
 
 func enemy_attack(enemy: EnemyActor, player: PlayerActor) -> void:
@@ -441,6 +468,7 @@ func enemy_attack(enemy: EnemyActor, player: PlayerActor) -> void:
 
 
 func _on_enemy_killed(enemy: EnemyActor, killer_id: int) -> void:
+	rpc("show_enemy_death", enemy.global_position)
 	var progression: RefCounted = _progressions.get(killer_id, null)
 	if progression == null:
 		return
@@ -526,6 +554,14 @@ func _send_snapshot() -> void:
 			batch = candidate
 	if not batch.is_empty():
 		rpc("apply_enemy_snapshot", batch, enemy_ids)
+
+
+func _spawn_death_sparks(position: Vector3) -> void:
+	for i in range(10):
+		var angle := float(i) * TAU / 10.0
+		var direction := Vector3(cos(angle), 0.35 + float(i % 3) * 0.2, sin(angle)).normalized()
+		var length := 1.5 + float(i % 3) * 0.5
+		_spawn_tracer(position, position + direction * length, Color(1.0, 0.35, 0.12))
 
 
 func _spawn_tracer(from_position: Vector3, to_position: Vector3, color: Color) -> void:
