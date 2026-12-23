@@ -466,14 +466,8 @@ func _check_location_missions() -> void:
 
 
 func _spawn_enemies() -> void:
-	var station_positions: Array[Vector3] = [
-		Vector3(-30, 0.2, -20), Vector3(-28, 0.2, 20), Vector3(-12, 0.2, -28),
-		Vector3(-10, 0.2, 28), Vector3(18, 0.2, -28), Vector3(20, 0.2, 26),
-		Vector3(34, 0.2, -10), Vector3(36, 0.2, 18), Vector3(-36, 0.2, 0),
-		Vector3(8, 0.2, -32), Vector3(-8, 0.2, 32), Vector3(28, 0.2, 0),
-	]
-	for position: Vector3 in station_positions:
-		_spawn_enemy(position, "station", 50, 5.5)
+	# The station is a safe hub; rogue AI drones are confined to the planet.
+
 	for i in range(16):
 		var angle: float = float(i) * TAU / 16.0
 		var radius: float = 12.0 + float(i % 3) * 7.0

@@ -4,14 +4,15 @@ extends RefCounted
 ##
 ## Definitions are plain Dictionaries (id/title/description/type/target/
 ## reward/zone/position/radius) so they stay RPC-friendly. Missions run
-## strictly in definition order: station_sweep, surface_survey, then
+## strictly in definition order: station_inspection, surface_survey, then
 ## planet_patrol. Once all three are complete, [method start_next_for]
 ## returns an empty Dictionary and [method is_all_complete] reports true;
 ## there is no cycling — the caller decides whether to reset or stop.
 ## Completion is guarded by PlayerProgression (completed ids plus clearing
 ## the active mission), so a reward can never be paid twice.
 
-const STATION_POSITION: Vector3 = Vector3.ZERO
+const STATION_INSPECTION_POSITION: Vector3 = Vector3(0.0, 0.0, 4.0)
+const STATION_INSPECTION_RADIUS: float = 3.0
 const PLANET_POSITION: Vector3 = Vector3(0.0, -138.0, 0.0)
 const LANDING_ZONE_POSITION: Vector3 = Vector3(0.0, -138.0, -24.0)
 const LANDING_ZONE_RADIUS: float = 14.0
@@ -87,15 +88,15 @@ func check_location(progression: RefCounted, position: Vector3) -> int:
 func _build_definitions() -> Array[Dictionary]:
 	return [
 		{
-			"id": "station_sweep",
-			"title": "Station Sweep",
-			"description": "Destroy 6 station drones.",
-			"type": "kill",
-			"target": 6,
+			"id": "station_inspection",
+			"title": "Station Inspection",
+			"description": "Reach the elevator control point on the station.",
+			"type": "location",
+			"target": 1,
 			"reward": 150,
 			"zone": "station",
-			"position": STATION_POSITION,
-			"radius": 0.0,
+			"position": STATION_INSPECTION_POSITION,
+			"radius": STATION_INSPECTION_RADIUS,
 		},
 		{
 			"id": "surface_survey",

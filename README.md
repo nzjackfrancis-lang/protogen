@@ -6,12 +6,13 @@ rogue AI across an orbital station and the planet below.
 ## The game
 
 - **Co-op PvE:** humans share one authoritative world against rogue AI drones.
+  The station is a safe hub; rogue AI enemies are on the planet.
 - **Large, connected world:** a 100 × 80 m orbital station sits above a
   600 m-diameter planet. A working space-elevator shaft drops 138 m from the
   station floor to a surface landing pad.
 - **Missions:** use a mission terminal on the station or planet to accept the
   ordered campaign:
-  1. **Station Sweep** — destroy 6 station drones. Reward: 150.
+  1. **Station Inspection** — reach the elevator control point on the safe station. Reward: 150.
   2. **Surface Survey** — ride the elevator and reach the planet landing zone. Reward: 200.
   3. **Planet Patrol** — destroy 8 planet drones. Reward: 250.
 - **Money and upgrades:** kills pay 20 each. At a terminal, press `1` for
