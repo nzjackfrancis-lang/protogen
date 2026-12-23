@@ -44,6 +44,8 @@ func _physics_process(delta: float) -> void:
 func apply_network_state(state: Dictionary) -> void:
 	_network_position = state.get("position", global_position)
 	_network_yaw = float(state.get("yaw", rotation.y))
+	zone = str(state.get("zone", zone))
+	home = state.get("home", home)
 	health = int(state.get("health", health))
 	max_health = maxi(1, int(state.get("max_health", max_health)))
 	dead = bool(state.get("dead", dead))
@@ -57,19 +59,17 @@ func apply_network_state(state: Dictionary) -> void:
 		collision_mask = 1 | 2
 
 
-func snapshot(full: bool = false) -> Dictionary:
-	var state: Dictionary = {
+func snapshot() -> Dictionary:
+	return {
 		"id": enemy_id,
 		"position": global_position,
 		"yaw": rotation.y,
 		"health": health,
+		"max_health": max_health,
 		"dead": dead,
+		"zone": zone,
+		"home": home,
 	}
-	if full:
-		state["max_health"] = max_health
-		state["zone"] = zone
-		state["home"] = home
-	return state
 
 
 func take_damage(amount: int, _source_peer_id: int) -> bool:

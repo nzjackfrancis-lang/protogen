@@ -19,12 +19,14 @@ rogue AI across an orbital station and the planet below.
   as `100 × (level + 1)`.
 - **Server-authoritative:** movement, hitscan, drone AI, elevator calls,
   mission progress, money, and upgrades are all resolved by the server.
-  Clients send 30 Hz input and interpolate 20 Hz snapshots.
+  Clients send 30 Hz movement/fire input plus reliable jump/interact and
+  progression RPCs. The server sends batched 20 Hz world snapshots.
 
 ## Run it
 
 Use Godot 4.3 or newer. On Windows, `run_server.bat` and `run_client.bat`
-fall back to a Godot executable already on `PATH` if `.tools/` is absent.
+check the project and parent `.tools/` directories before falling back to a
+Godot executable already on `PATH`.
 
 Terminal 1 — dedicated server (headless):
 

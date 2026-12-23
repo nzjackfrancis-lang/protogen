@@ -19,6 +19,7 @@ const MissionManagerScript := preload("res://scripts/game/mission_manager.gd")
 
 const SNAPSHOT_INTERVAL := 0.05
 const MISSION_CHECK_INTERVAL := 0.25
+const ENEMY_BATCH_MAX_BYTES := 700
 
 var server_mode := false
 var server_port := 9000
@@ -29,13 +30,12 @@ var _world_root: Node3D
 var _elevator: AnimatableBody3D
 var _hud: CanvasLayer
 var _players: Dictionary = {}
+var _pending_progression: Dictionary = {}
 var _enemies: Dictionary = {}
 var _progressions: Dictionary = {}
 var _mission_manager: RefCounted
 var _next_enemy_id := 1
-var _snapshot_counter := 0
 var _progression_versions: Dictionary = {}
-var _sent_progression_versions: Dictionary = {}
 var _snapshot_timer := 0.0
 var _mission_check_timer := 0.0
 var _was_dead: Dictionary = {}
@@ -178,6 +178,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		_players.erase(peer_id)
 	_was_dead.erase(peer_id)
 	_progressions.erase(peer_id)
+	_progression_versions.erase(peer_id)
 
 
 func _create_player(peer_id: int, display_name: String, local: bool) -> PlayerActor:
@@ -193,6 +194,10 @@ func _create_player(peer_id: int, display_name: String, local: bool) -> PlayerAc
 	player.global_position = _respawn_position(peer_id)
 	_players[peer_id] = player
 	_was_dead[peer_id] = false
+	if _pending_progression.has(peer_id):
+		var pending: Dictionary = _pending_progression[peer_id]
+		_pending_progression.erase(peer_id)
+		player.apply_progression(pending)
 	return player
 
 
@@ -201,9 +206,19 @@ func send_player_input(player: PlayerActor, state: Dictionary) -> void:
 		rpc_id(1, "send_input", state)
 
 
-func request_upgrade_for_peer(peer_id: int, kind: String) -> void:
+func send_jump_request() -> void:
 	if _is_connected_to_server():
-		rpc_id(1, "request_upgrade", kind)
+		rpc_id(1, "request_jump")
+
+
+func send_interact_request(position: Vector3) -> void:
+	if _is_connected_to_server():
+		rpc_id(1, "request_interact", position)
+
+
+func request_upgrade_for_peer(peer_id: int, kind: String, position: Vector3) -> void:
+	if _is_connected_to_server():
+		rpc_id(1, "request_upgrade", kind, position)
 
 
 @rpc("any_peer", "reliable")
@@ -219,7 +234,6 @@ func join_game(display_name: String) -> void:
 	player.max_health = progression.max_health()
 	player.health = player.max_health
 	_bump_progression(peer_id)
-	_sent_progression_versions.clear()
 	_notify_player(peer_id, "Welcome aboard, %s. Use a mission terminal [E]." % player.display_name)
 	_send_snapshot()
 
@@ -234,7 +248,25 @@ func send_input(state: Dictionary) -> void:
 
 
 @rpc("any_peer", "reliable")
-func request_upgrade(kind: String) -> void:
+func request_jump() -> void:
+	if not multiplayer.is_server():
+		return
+	var peer_id: int = multiplayer.get_remote_sender_id()
+	if _players.has(peer_id):
+		(_players[peer_id] as PlayerActor).jump_queued = true
+
+
+@rpc("any_peer", "reliable")
+func request_interact(position: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	var peer_id: int = multiplayer.get_remote_sender_id()
+	if _players.has(peer_id):
+		server_interact(_players[peer_id] as PlayerActor, position)
+
+
+@rpc("any_peer", "reliable")
+func request_upgrade(kind: String, position: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
 	var peer_id: int = multiplayer.get_remote_sender_id()
@@ -242,7 +274,7 @@ func request_upgrade(kind: String) -> void:
 		return
 	var player := _players[peer_id] as PlayerActor
 	var progression: RefCounted = _progressions[peer_id]
-	if not _near_terminal(player.global_position):
+	if not _near_terminal(position):
 		_notify_player(peer_id, "Upgrades are bought at a mission terminal.")
 		return
 	if progression.buy_upgrade(kind):
@@ -254,6 +286,19 @@ func request_upgrade(kind: String) -> void:
 	else:
 		_notify_player(peer_id, "Not enough money for %s (cost %d)." % [kind, progression.upgrade_cost(kind)])
 	_send_snapshot()
+
+
+@rpc("authority", "reliable")
+func apply_progression(peer_id: int, state: Dictionary) -> void:
+	if server_mode:
+		return
+	var player := _players.get(peer_id, null) as PlayerActor
+	if player == null:
+		_pending_progression[peer_id] = state.duplicate(true)
+		return
+	player.apply_progression(state)
+	if peer_id == multiplayer.get_unique_id() and _hud != null:
+		_hud.update_from_player(player)
 
 
 @rpc("authority", "unreliable_ordered")
@@ -283,11 +328,34 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			if is_instance_valid(stale):
 				stale.queue_free()
 			_players.erase(peer_id)
-	var seen_enemies: Dictionary = {}
-	for enemy_state: Variant in snapshot.get("enemies", []):
+	if _elevator != null:
+		_elevator.apply_network_y(
+			float(snapshot.get("elevator_y", WorldBuilder.ELEVATOR_TOP)),
+			float(snapshot.get("elevator_target", WorldBuilder.ELEVATOR_TOP))
+		)
+	if _hud != null:
+		_hud.set_status("Connected")
+		var local_player := _players.get(local_id, null) as PlayerActor
+		if local_player != null:
+			_hud.update_from_player(local_player)
+
+
+@rpc("authority", "unreliable_ordered")
+func apply_enemy_snapshot(enemy_states: Array, all_enemy_ids: Array) -> void:
+	if server_mode:
+		return
+	var allowed_ids: Dictionary = {}
+	for enemy_id: Variant in all_enemy_ids:
+		allowed_ids[int(enemy_id)] = true
+	for existing_id: Variant in _enemies.keys().duplicate():
+		if not allowed_ids.has(int(existing_id)):
+			var stale := _enemies[existing_id] as Node
+			if is_instance_valid(stale):
+				stale.queue_free()
+			_enemies.erase(existing_id)
+	for enemy_state: Variant in enemy_states:
 		var state: Dictionary = enemy_state
 		var enemy_id: int = int(state.get("id", 0))
-		seen_enemies[enemy_id] = true
 		var enemy: EnemyActor = _enemies.get(enemy_id, null)
 		if enemy == null:
 			enemy = EnemyActorScript.new()
@@ -301,22 +369,6 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			enemy.global_position = state.get("position", enemy.home)
 			_enemies[enemy_id] = enemy
 		enemy.apply_network_state(state)
-	for enemy_id: Variant in _enemies.keys().duplicate():
-		if not seen_enemies.has(int(enemy_id)):
-			var stale := _enemies[enemy_id] as Node
-			if is_instance_valid(stale):
-				stale.queue_free()
-			_enemies.erase(enemy_id)
-	if _elevator != null:
-		_elevator.apply_network_y(
-			float(snapshot.get("elevator_y", WorldBuilder.ELEVATOR_TOP)),
-			float(snapshot.get("elevator_target", WorldBuilder.ELEVATOR_TOP))
-		)
-	if _hud != null:
-		_hud.set_status("Connected")
-		var local_player := _players.get(local_id, null) as PlayerActor
-		if local_player != null:
-			_hud.update_from_player(local_player)
 
 
 @rpc("authority", "unreliable")
@@ -331,16 +383,16 @@ func notify_player(message: String) -> void:
 		_hud.show_message(message)
 
 
-func server_interact(player: PlayerActor) -> void:
+func server_interact(player: PlayerActor, interaction_position: Vector3) -> void:
 	if not server_mode or player == null or player.dead:
 		return
-	if _elevator != null and _elevator.is_near_endpoint(player.global_position):
-		_elevator.request_from_position(player.global_position)
+	if _elevator != null and _elevator.is_near_endpoint(interaction_position):
+		_elevator.request_from_position(interaction_position)
 		var destination: String = "planet surface" if _elevator.target_y < -69.0 else "orbital station"
 		_notify_player(player.peer_id, "Elevator called: %s." % destination)
 		return
 	for terminal: Vector3 in WorldBuilder.terminal_positions():
-		if player.global_position.distance_to(terminal) <= 4.0:
+		if interaction_position.distance_to(terminal) <= 4.0:
 			var progression: RefCounted = _progressions.get(player.peer_id, null)
 			if progression == null:
 				return
@@ -447,29 +499,37 @@ func _spawn_enemy(position: Vector3, zone: String, max_health: int, speed: float
 func _send_snapshot() -> void:
 	if not server_mode or not multiplayer.is_server():
 		return
-	_snapshot_counter += 1
-	var full_enemy_sync: bool = _snapshot_counter % 20 == 1
 	var player_states: Dictionary = {}
 	for peer_id: Variant in _players.keys():
 		var player := _players[peer_id] as PlayerActor
 		if player == null:
 			continue
-		var state: Dictionary = player.snapshot()
-		if _progressions.has(peer_id) and int(_progression_versions.get(peer_id, 0)) != int(_sent_progression_versions.get(peer_id, -1)):
-			var progression_state: Dictionary = (_progressions[peer_id] as RefCounted).snapshot()
-			progression_state["version"] = int(_progression_versions.get(peer_id, 0))
-			state["progression"] = progression_state
-			_sent_progression_versions[peer_id] = int(_progression_versions.get(peer_id, 0))
-		player_states[str(peer_id)] = state
+		player_states[str(peer_id)] = player.snapshot()
 	var enemy_states: Array = []
+	var enemy_ids: Array = []
 	for enemy: Variant in _enemies.values():
-		enemy_states.append((enemy as EnemyActor).snapshot(full_enemy_sync))
+		var drone := enemy as EnemyActor
+		enemy_states.append(drone.snapshot())
+		enemy_ids.append(drone.enemy_id)
 	rpc("apply_snapshot", {
 		"players": player_states,
-		"enemies": enemy_states,
 		"elevator_y": _elevator.current_y if _elevator != null else WorldBuilder.ELEVATOR_TOP,
 		"elevator_target": _elevator.target_y if _elevator != null else WorldBuilder.ELEVATOR_TOP,
 	})
+	if enemy_states.is_empty():
+		rpc("apply_enemy_snapshot", [], enemy_ids)
+		return
+	var batch: Array = []
+	for state: Variant in enemy_states:
+		var candidate: Array = batch.duplicate()
+		candidate.append(state)
+		if not batch.is_empty() and var_to_bytes(candidate).size() > ENEMY_BATCH_MAX_BYTES:
+			rpc("apply_enemy_snapshot", batch, enemy_ids)
+			batch = [state]
+		else:
+			batch = candidate
+	if not batch.is_empty():
+		rpc("apply_enemy_snapshot", batch, enemy_ids)
 
 
 func _spawn_tracer(from_position: Vector3, to_position: Vector3, color: Color) -> void:
@@ -499,6 +559,15 @@ func _spawn_tracer(from_position: Vector3, to_position: Vector3, color: Color) -
 
 func _bump_progression(peer_id: int) -> void:
 	_progression_versions[peer_id] = int(_progression_versions.get(peer_id, 0)) + 1
+	_sync_progression(peer_id)
+
+
+func _sync_progression(peer_id: int) -> void:
+	if not server_mode or not _progressions.has(peer_id):
+		return
+	var state: Dictionary = (_progressions[peer_id] as RefCounted).snapshot()
+	state["version"] = int(_progression_versions.get(peer_id, 0))
+	rpc_id(peer_id, "apply_progression", peer_id, state)
 
 
 func _is_connected_to_server() -> bool:
@@ -514,6 +583,7 @@ func _clear_client_actors() -> void:
 		if is_instance_valid(actor):
 			(actor as Node).queue_free()
 	_players.clear()
+	_pending_progression.clear()
 	_enemies.clear()
 	_was_dead.clear()
 

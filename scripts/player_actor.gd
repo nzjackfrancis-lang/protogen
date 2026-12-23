@@ -30,7 +30,6 @@ var pitch := 0.0
 var move_input := Vector2.ZERO
 var sprint_held := false
 var fire_held := false
-var interact_queued := false
 var jump_queued := false
 
 var network_position := Vector3.ZERO
@@ -85,15 +84,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not key_event.pressed or key_event.echo:
 			return
 		if key_event.physical_keycode == KEY_E:
-			interact_queued = true
+			game.send_interact_request(global_position)
 		elif key_event.physical_keycode == KEY_SPACE:
 			jump_queued = true
+			game.send_jump_request()
 		elif key_event.physical_keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		elif key_event.physical_keycode == KEY_1:
-			game.request_upgrade_for_peer(peer_id, "vitality")
+			game.request_upgrade_for_peer(peer_id, "vitality", global_position)
 		elif key_event.physical_keycode == KEY_2:
-			game.request_upgrade_for_peer(peer_id, "weapon")
+			game.request_upgrade_for_peer(peer_id, "weapon", global_position)
 
 
 func _physics_process(delta: float) -> void:
@@ -117,10 +117,6 @@ func receive_input(state: Dictionary) -> void:
 	fire_held = bool(state.get("fire", false))
 	yaw = float(state.get("yaw", yaw))
 	pitch = clampf(float(state.get("pitch", pitch)), -1.45, 1.45)
-	if bool(state.get("jump", false)):
-		jump_queued = true
-	if bool(state.get("interact", false)):
-		game.server_interact(self)
 
 
 func apply_network_state(state: Dictionary) -> void:
@@ -128,9 +124,8 @@ func apply_network_state(state: Dictionary) -> void:
 	max_health = maxi(1, int(state.get("max_health", max_health)))
 	dead = bool(state.get("dead", dead))
 	var progression: Variant = state.get("progression", {})
-	if progression is Dictionary and int((progression as Dictionary).get("version", -1)) > progression_version:
-		progression_snapshot = (progression as Dictionary).duplicate(true)
-		progression_version = int((progression as Dictionary).get("version", progression_version))
+	if progression is Dictionary:
+		apply_progression(progression)
 	if is_local:
 		network_position = state.get("position", global_position)
 		network_dead = dead
@@ -150,6 +145,14 @@ func apply_network_state(state: Dictionary) -> void:
 			_avatar.visible = not dead
 
 
+func apply_progression(state: Dictionary) -> void:
+	var version := int(state.get("version", -1))
+	if version <= progression_version:
+		return
+	progression_snapshot = state.duplicate(true)
+	progression_version = version
+
+
 func snapshot() -> Dictionary:
 	return {
 		"id": peer_id,
@@ -160,7 +163,6 @@ func snapshot() -> Dictionary:
 		"health": health,
 		"max_health": max_health,
 		"dead": dead,
-		"progression": progression_snapshot.duplicate(true),
 	}
 
 
@@ -219,14 +221,10 @@ func _local_physics(delta: float) -> void:
 	_input_send_timer -= delta
 	if _input_send_timer <= 0.0:
 		_input_send_timer = INPUT_INTERVAL
-		var interact: bool = interact_queued
-		interact_queued = false
 		var state := {
 			"move": input,
 			"sprint": sprint,
-			"jump": jump,
 			"fire": Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,
-			"interact": interact,
 			"yaw": yaw,
 			"pitch": pitch,
 		}
