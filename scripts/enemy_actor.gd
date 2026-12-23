@@ -5,6 +5,8 @@ extends CharacterBody3D
 ## interpolate toward the authoritative snapshot.
 
 const GRAVITY := 25.0
+const ATTACK_DAMAGE := 6
+const ATTACK_INTERVAL := 2.0
 
 var server_controlled := false
 var enemy_id := 0
@@ -98,7 +100,7 @@ func reset_at_home() -> void:
 	health = max_health
 	dead = false
 	respawn_timer = 0.0
-	attack_cooldown = 0.0
+	attack_cooldown = float(enemy_id % 4) * 0.5
 	if _eye != null:
 		_eye.scale = Vector3.ONE
 	if _mesh_root != null:
@@ -125,8 +127,8 @@ func tick_ai(delta: float, players: Array) -> void:
 			else:
 				velocity = Vector3.ZERO
 			if attack_cooldown <= 0.0 and distance_3d < 24.0 and _has_line_of_sight(player):
-				attack_cooldown = 1.5
-				player.take_damage(10)
+				attack_cooldown = ATTACK_INTERVAL
+				player.take_damage(ATTACK_DAMAGE)
 				game.enemy_attack(self, player)
 			_apply_gravity(delta)
 			move_and_slide()

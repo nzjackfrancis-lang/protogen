@@ -472,7 +472,7 @@ func _spawn_enemies() -> void:
 		var angle: float = float(i) * TAU / 16.0
 		var radius: float = 12.0 + float(i % 3) * 7.0
 		var position := Vector3(cos(angle) * radius, -137.8, -14.0 + sin(angle) * radius)
-		_spawn_enemy(position, "planet", 75, 4.5)
+		_spawn_enemy(position, "planet", 50, 4.5)
 
 
 func _spawn_enemy(position: Vector3, zone: String, max_health: int, speed: float) -> void:
@@ -485,6 +485,7 @@ func _spawn_enemy(position: Vector3, zone: String, max_health: int, speed: float
 	enemy.max_health = max_health
 	enemy.health = max_health
 	enemy.speed = speed
+	enemy.attack_cooldown = float(enemy.enemy_id % 4) * 0.5
 	enemy.game = self
 	add_child(enemy)
 	enemy.global_position = position
