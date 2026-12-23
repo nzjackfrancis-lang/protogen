@@ -64,7 +64,19 @@ func _ready() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func set_local_control(value: bool) -> void:
+	is_local = value
+	if _camera != null:
+		_camera.current = value
+	if _avatar != null:
+		_avatar.visible = not value
+	if _view_model != null:
+		_view_model.visible = value
+	if value and not server_controlled:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _input(event: InputEvent) -> void:
 	if not is_local or server_controlled:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:

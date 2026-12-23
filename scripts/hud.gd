@@ -102,6 +102,7 @@ func _build_crosshair(root: Control) -> void:
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_crosshair)
 	var vertical := ColorRect.new()
+	vertical.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vertical.color = Color(1, 1, 1, 0.85)
 	vertical.set_anchors_preset(Control.PRESET_CENTER)
 	vertical.offset_left = -1
@@ -110,6 +111,7 @@ func _build_crosshair(root: Control) -> void:
 	vertical.offset_bottom = 9
 	_crosshair.add_child(vertical)
 	var horizontal := ColorRect.new()
+	horizontal.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	horizontal.color = Color(1, 1, 1, 0.85)
 	horizontal.set_anchors_preset(Control.PRESET_CENTER)
 	horizontal.offset_left = -9

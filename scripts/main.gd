@@ -183,7 +183,10 @@ func _on_peer_disconnected(peer_id: int) -> void:
 
 func _create_player(peer_id: int, display_name: String, local: bool) -> PlayerActor:
 	if _players.has(peer_id):
-		return _players[peer_id] as PlayerActor
+		var existing := _players[peer_id] as PlayerActor
+		if existing != null and existing.is_local != local:
+			existing.set_local_control(local)
+		return existing
 	var player: PlayerActor = PlayerActorScript.new()
 	player.peer_id = peer_id
 	player.display_name = display_name if display_name.strip_edges() != "" else "Human"
@@ -313,9 +316,7 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 		seen_players[peer_id] = true
 		var player: PlayerActor
 		if peer_id == local_id:
-			player = _players.get(peer_id, null)
-			if player == null:
-				player = _create_player(peer_id, str(state.get("name", player_name)), true)
+			player = _create_player(peer_id, str(state.get("name", player_name)), true)
 		else:
 			player = _players.get(peer_id, null)
 			if player == null:
